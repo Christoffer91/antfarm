@@ -1,195 +1,66 @@
-import { describe, it, mock, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import childProcess from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
+import { after, describe, it, mock } from "node:test";
+import { temporaryHome } from "../dist/test-support/home.js";
+import { createAgentCronJob } from "../dist/installer/gateway-api.js";
 
-// We test the exported createAgentCronJob function's type interface
-// by importing and verifying it accepts model in payload and delivery field.
-// Since actual HTTP/CLI calls require a running gateway, we mock fetch.
+const { restore } = temporaryHome();
+after(restore);
+
+const job = {
+  name: "test/agent",
+  schedule: { kind: "every", everyMs: 300_000 },
+  sessionTarget: "isolated",
+  agentId: "test-agent",
+  payload: { kind: "agentTurn", message: "test prompt" },
+  enabled: true,
+};
+const model = "test-provider/test-model";
 
 describe("gateway-api model parameter support", () => {
-  let createAgentCronJob: typeof import("../dist/installer/gateway-api.js").createAgentCronJob;
-
-  beforeEach(async () => {
-    // Re-import to get fresh module
-    const mod = await import("../dist/installer/gateway-api.js");
-    createAgentCronJob = mod.createAgentCronJob;
-  });
-
-  it("accepts payload with model parameter", async () => {
-    // Mock fetch to simulate gateway response
-    const originalFetch = globalThis.fetch;
-    globalThis.fetch = mock.fn(async () => ({
-      ok: true,
-      status: 200,
-      json: async () => ({ ok: true, result: { id: "test-job-123" } }),
-    })) as any;
-
-    try {
-      const result = await createAgentCronJob({
-        name: "test/agent",
-        schedule: { kind: "every", everyMs: 300_000 },
-        sessionTarget: "isolated",
-        agentId: "test-agent",
-        payload: {
-          kind: "agentTurn",
-          message: "test prompt",
-          model: "claude-sonnet-4-20250514",
-          timeoutSeconds: 60,
-        },
-        enabled: true,
-      });
-
-      assert.equal(result.ok, true);
-      assert.equal(result.id, "test-job-123");
-
-      // Verify fetch was called with model in the payload
-      const fetchMock = globalThis.fetch as any;
-      const callArgs = fetchMock.mock.calls[0].arguments;
-      const body = JSON.parse(callArgs[1].body);
-      assert.equal(body.args.job.payload.model, "claude-sonnet-4-20250514");
-    } finally {
-      globalThis.fetch = originalFetch;
-    }
-  });
-
-  it("works without model parameter (backward compatible)", async () => {
-    const originalFetch = globalThis.fetch;
-    globalThis.fetch = mock.fn(async () => ({
-      ok: true,
-      status: 200,
-      json: async () => ({ ok: true, result: { id: "test-job-456" } }),
-    })) as any;
-
-    try {
-      const result = await createAgentCronJob({
-        name: "test/agent",
-        schedule: { kind: "every", everyMs: 300_000 },
-        sessionTarget: "isolated",
-        agentId: "test-agent",
-        payload: {
-          kind: "agentTurn",
-          message: "test prompt",
-        },
-        enabled: true,
-      });
-
-      assert.equal(result.ok, true);
-
-      const fetchMock = globalThis.fetch as any;
-      const callArgs = fetchMock.mock.calls[0].arguments;
-      const body = JSON.parse(callArgs[1].body);
-      assert.equal(body.args.job.payload.model, undefined);
-    } finally {
-      globalThis.fetch = originalFetch;
-    }
-  });
-
-  it("passes model in HTTP request body", async () => {
-    const originalFetch = globalThis.fetch;
-    globalThis.fetch = mock.fn(async () => ({
-      ok: true,
-      status: 200,
-      json: async () => ({ ok: true, result: { id: "test-123" } }),
-    })) as any;
-
-    try {
-      await createAgentCronJob({
-        name: "test/polling",
-        schedule: { kind: "every", everyMs: 300_000 },
-        sessionTarget: "isolated",
-        agentId: "test-agent",
-        payload: {
-          kind: "agentTurn",
-          message: "poll",
-          model: "claude-haiku-3",
-        },
-        enabled: true,
-      });
-
-      const fetchMock = globalThis.fetch as any;
-      const callArgs = fetchMock.mock.calls[0].arguments;
-      const body = JSON.parse(callArgs[1].body);
-      // Model should be in the job payload sent to gateway
-      assert.equal(body.args.job.payload.model, "claude-haiku-3");
+  for (const [label, input] of [
+    ["a work model", { ...job, payload: { ...job.payload, model, timeoutSeconds: 60 } }],
+    ["no model", job],
+    ["a delivery policy and model", { ...job, delivery: { mode: "none" }, payload: { ...job.payload, model } }],
+  ] as const) {
+    it(`sends a cron add request with ${label}`, async (t) => {
+      const request = t.mock.method(globalThis, "fetch", async () =>
+        Response.json({ ok: true, result: { id: "test-job" } })
+      );
+      assert.deepEqual(await createAgentCronJob(input), { ok: true, id: "test-job" });
+      assert.equal(request.mock.callCount(), 1);
+      const [, init] = request.mock.calls[0].arguments;
+      const body = JSON.parse(init.body);
       assert.equal(body.tool, "cron");
       assert.equal(body.args.action, "add");
-    } finally {
-      globalThis.fetch = originalFetch;
-    }
-  });
+      assert.deepEqual(body.args.job, input);
+    });
+  }
 
-  it("falls back to CLI with --model flag when HTTP fails", async () => {
-    const originalFetch = globalThis.fetch;
-    // Simulate HTTP 404 to trigger CLI fallback
-    globalThis.fetch = mock.fn(async () => ({
-      ok: false,
-      status: 404,
-    })) as any;
-
-    let result: { ok: boolean; id?: string };
+  it("falls back to CLI with --model flag when HTTP fails", async (t) => {
+    const request = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 404 }));
+    // Stub both binary discovery and invocation. Never schedule a real job.
+    const commands: string[][] = [];
+    const exec = mock.method(childProcess, "execFile", (file: string, args: string[], ...rest: unknown[]) => {
+      const done = rest.at(-1) as (err: null, stdout: string, stderr: string) => void;
+      if (file === "which") return done(null, "/fake/openclaw\n", "");
+      commands.push([file, ...args]);
+      done(null, JSON.stringify({ id: "cli-job" }), "");
+    });
+    syncBuiltinESMExports();
     try {
-      // This will attempt CLI fallback which may actually call the real
-      // openclaw binary if it's installed. The test verifies the function
-      // handles the model parameter path without throwing.
-      result = await createAgentCronJob({
-        name: "test/agent",
-        schedule: { kind: "every", everyMs: 300_000 },
-        sessionTarget: "isolated",
-        agentId: "test-agent",
-        payload: {
-          kind: "agentTurn",
-          message: "test",
-          model: "claude-sonnet-4-20250514",
-        },
-        enabled: true,
-      });
-
-      // CLI fallback may fail in test env, that's ok
-      // The important thing is it doesn't throw
-      assert.ok(typeof result.ok === "boolean");
+      const result = await createAgentCronJob({ ...job, payload: { ...job.payload, model } });
+      assert.deepEqual(result, { ok: true, id: "cli-job" });
+      assert.equal(request.mock.callCount(), 1);
+      assert.equal(commands.length, 1);
+      assert.deepEqual(commands[0].slice(0, 3), ["/fake/openclaw", "cron", "add"]);
+      const flag = commands[0].indexOf("--model");
+      assert.ok(flag > 0);
+      assert.equal(commands[0][flag + 1], model);
     } finally {
-      globalThis.fetch = originalFetch;
-    }
-
-    // Clean up: if the CLI fallback succeeded and created a real cron job,
-    // delete it so we don't leave rogue jobs running (fetch is restored now)
-    if (result!.ok && result!.id) {
-      const { deleteCronJob } = await import("../dist/installer/gateway-api.js");
-      await deleteCronJob(result!.id).catch(() => {});
-    }
-  });
-
-  it("accepts delivery field alongside model", async () => {
-    const originalFetch = globalThis.fetch;
-    globalThis.fetch = mock.fn(async () => ({
-      ok: true,
-      status: 200,
-      json: async () => ({ ok: true, result: { id: "test-789" } }),
-    })) as any;
-
-    try {
-      const result = await createAgentCronJob({
-        name: "test/agent",
-        schedule: { kind: "every", everyMs: 300_000 },
-        sessionTarget: "isolated",
-        agentId: "test-agent",
-        payload: {
-          kind: "agentTurn",
-          message: "poll",
-          model: "claude-sonnet-4-20250514",
-        },
-        delivery: { mode: "none" },
-        enabled: true,
-      });
-
-      assert.equal(result.ok, true);
-
-      const fetchMock = globalThis.fetch as any;
-      const callArgs = fetchMock.mock.calls[0].arguments;
-      const body = JSON.parse(callArgs[1].body);
-      assert.equal(body.args.job.delivery.mode, "none");
-      assert.equal(body.args.job.payload.model, "claude-sonnet-4-20250514");
-    } finally {
-      globalThis.fetch = originalFetch;
+      exec.mock.restore();
+      syncBuiltinESMExports();
     }
   });
 });

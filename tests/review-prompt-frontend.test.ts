@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { resolveTemplate } from "../dist/installer/step-ops.js";
 import { resolve } from "node:path";
 
 const workflowPath = resolve(
@@ -69,19 +70,13 @@ describe("Review step frontend visual verification", () => {
     );
   });
 
-  it("template resolves correctly with has_frontend_changes=true", () => {
-    const input = getReviewInput();
-    const resolved = input.replace(/\{\{has_frontend_changes\}\}/g, "true");
-    assert.ok(resolved.includes("true"));
-    assert.ok(!resolved.includes("{{has_frontend_changes}}"));
-  });
-
-  it("template resolves correctly with has_frontend_changes=false", () => {
-    const input = getReviewInput();
-    const resolved = input.replace(/\{\{has_frontend_changes\}\}/g, "false");
-    assert.ok(resolved.includes("false"));
-    assert.ok(!resolved.includes("{{has_frontend_changes}}"));
-  });
+  for (const value of ["true", "false"]) {
+    it("renders the frontend change flag as " + value, () => {
+      const resolved = resolveTemplate(getReviewInput(), { has_frontend_changes: value });
+      assert.ok(resolved.includes("Has frontend changes: " + value));
+      assert.ok(!resolved.includes("{{has_frontend_changes}}"));
+    });
+  }
 
   it("review visual section is distinct from verify visual section", () => {
     // Verify step uses "Visual Verification", review uses "Visual Review"

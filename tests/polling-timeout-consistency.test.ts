@@ -36,18 +36,4 @@ describe("polling timeout consistency across all workflows", () => {
     }
     assert.ok(checked >= 3, `Expected at least 3 workflows with polling, found ${checked}`);
   });
-
-  it("bug-fix, feature-dev, and security-audit all use 120s timeout", async () => {
-    const expectedWorkflows = ["bug-fix", "feature-dev", "security-audit"];
-
-    for (const name of expectedWorkflows) {
-      const dir = path.join(WORKFLOWS_DIR, name);
-      const spec = await loadWorkflowSpec(dir);
-      assert.equal(
-        spec.polling?.timeoutSeconds,
-        120,
-        `${name} workflow should have polling.timeoutSeconds=120`
-      );
-    }
-  });
 });

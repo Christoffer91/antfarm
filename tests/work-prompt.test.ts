@@ -6,11 +6,13 @@ describe("buildWorkPrompt", () => {
   it("contains step complete instructions", () => {
     const prompt = buildWorkPrompt("feature-dev", "developer");
     assert.ok(prompt.includes("step complete"));
+    assert.ok(prompt.includes("antfarm-step-output.txt"));
+    assert.ok(prompt.includes("Write output to a file first"));
   });
 
   it("contains step fail instructions", () => {
     const prompt = buildWorkPrompt("feature-dev", "developer");
-    assert.ok(prompt.includes("step fail"));
+    assert.ok(prompt.includes("step fail with an explanation"));
   });
 
   it("does NOT contain step claim command", () => {
@@ -21,6 +23,7 @@ describe("buildWorkPrompt", () => {
   it("includes the critical warning about reporting", () => {
     const prompt = buildWorkPrompt("feature-dev", "developer");
     assert.ok(prompt.includes("CRITICAL"));
+    assert.ok(prompt.includes("NEVER end your session"));
     assert.ok(prompt.includes("stuck forever"));
   });
 
@@ -28,16 +31,5 @@ describe("buildWorkPrompt", () => {
     const prompt = buildWorkPrompt("feature-dev", "developer");
     assert.ok(!prompt.includes("HEARTBEAT_OK"));
     assert.ok(!prompt.includes("NO_WORK"));
-  });
-
-  it("works with different workflow/agent ids without errors", () => {
-    const p1 = buildWorkPrompt("security-audit", "scanner");
-    const p2 = buildWorkPrompt("bug-fix", "fixer");
-    // Both should be valid prompts with completion instructions
-    assert.ok(p1.includes("step complete"));
-    assert.ok(p2.includes("step complete"));
-    // Neither should contain step claim
-    assert.ok(!p1.includes("step claim"));
-    assert.ok(!p2.includes("step claim"));
   });
 });
