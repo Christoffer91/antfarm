@@ -26,20 +26,21 @@ export function createTestRun(opts: {
   runId: string;
   workflowId: string;
   status?: string;
-  steps?: Array<{ stepId: string; agentId?: string; status: string; output?: string }>;
+  context?: Record<string, string>;
+  steps?: Array<{ stepId: string; agentId?: string; status: string; output?: string; template?: string }>;
 }) {
   const db = getDb();
   const now = new Date().toISOString();
   db.prepare(
-    "INSERT INTO runs (id, workflow_id, task, status, created_at, updated_at) VALUES (?, ?, 'test task', ?, ?, ?)"
-  ).run(opts.runId, opts.workflowId, opts.status ?? "running", now, now);
+    "INSERT INTO runs (id, workflow_id, task, status, context, created_at, updated_at) VALUES (?, ?, 'test task', ?, ?, ?, ?)"
+  ).run(opts.runId, opts.workflowId, opts.status ?? "running", JSON.stringify(opts.context ?? {}), now, now);
 
-  return (opts.steps ?? []).map(({ stepId, agentId, status, output }, index) => {
+  return (opts.steps ?? []).map(({ stepId, agentId, status, output, template }, index) => {
     const id = randomUUID();
     db.prepare(
       `INSERT INTO steps (id, run_id, step_id, agent_id, step_index, input_template, expects, status, output, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, '', '', ?, ?, ?, ?)`
-    ).run(id, opts.runId, stepId, agentId ?? "test-agent", index, status, output ?? null, now, now);
+       VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?)`
+    ).run(id, opts.runId, stepId, agentId ?? "test-agent", index, template ?? "", status, output ?? null, now, now);
     return id;
   });
 }

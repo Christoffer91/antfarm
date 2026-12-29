@@ -10,7 +10,7 @@ after(restore);
 function run(...args: string[]) {
   const result = spawnSync(process.execPath, [join(import.meta.dirname, "cli.js"), ...args], {
     env: { ...process.env, HOME: home, USERPROFILE: home },
-    encoding: "utf-8",
+    encoding: "utf-8", timeout: 10_000,
   });
   assert.ifError(result.error);
   assert.equal(result.status, 1);
