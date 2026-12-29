@@ -1,4 +1,4 @@
-import { describe, it, beforeEach } from "node:test";
+import { after, beforeEach, describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { createTestRun, getDb } from "../test-support/database.js";
@@ -6,19 +6,18 @@ import { createTestRun, getDb } from "../test-support/database.js";
 const { stopWorkflow } = await import("./status.js");
 
 describe("stopWorkflow", () => {
-  let cronCalls: unknown[];
-  beforeEach((t) => {
-    cronCalls = [];
-    // Exercise real idle-run cleanup without contacting the gateway or starting a CLI.
-    t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
-      cronCalls.push(JSON.parse(String(init.body)).args);
-      const jobs = [
-        { id: "ours", name: "antfarm/test-wf-1/worker" },
-        { id: "other", name: "antfarm/test-wf-10/worker" },
-      ];
-      return Response.json({ ok: true, result: { jobs } });
-    });
+  const cronCalls: unknown[] = [];
+  // Exercise real idle-run cleanup without contacting the gateway or starting a CLI.
+  const gateway = mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    cronCalls.push(JSON.parse(String(init.body)).args);
+    const jobs = [
+      { id: "ours", name: "antfarm/test-wf-1/worker" },
+      { id: "other", name: "antfarm/test-wf-10/worker" },
+    ];
+    return Response.json({ ok: true, result: { jobs } });
   });
+  after(() => gateway.mock.restore());
+  beforeEach(() => { cronCalls.length = 0; });
 
   it("stops a running workflow with mixed step statuses and returns correct cancelled count", async () => {
     const runId = crypto.randomUUID();
