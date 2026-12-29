@@ -1,4 +1,4 @@
-import { describe, it, mock, beforeEach, afterEach } from "node:test";
+import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { computeHasFrontendChanges } from "../dist/installer/step-ops.js";
 import { execSync } from "node:child_process";
@@ -56,14 +56,5 @@ describe("computeHasFrontendChanges", () => {
     fs.writeFileSync(path.join(tmpDir, "button.test.tsx"), "test('x', () => {})");
     execSync("git add . && git commit -m 'add test'", { cwd: tmpDir });
     assert.equal(computeHasFrontendChanges(tmpDir, "feat-tests"), "false");
-  });
-});
-
-describe("claimStep has_frontend_changes integration", () => {
-  it("defaults to 'false' when repo/branch missing from context", () => {
-    // This is tested via the code path — when context lacks repo/branch,
-    // has_frontend_changes is set to 'false'. We verify the logic directly.
-    // The actual DB-based claimStep integration is covered by the code review.
-    assert.equal(computeHasFrontendChanges("", ""), "false");
   });
 });

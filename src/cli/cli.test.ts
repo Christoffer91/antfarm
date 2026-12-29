@@ -1,70 +1,36 @@
-import { describe, it } from "node:test";
+import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { execSync, execFileSync } from "node:child_process";
-import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
+import { join } from "node:path";
+import { temporaryHome } from "../test-support/home.js";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
-const cliPath = join(__dirname, "..", "..", "dist", "cli", "cli.js");
+const { home, restore } = temporaryHome();
+after(restore);
+
+function run(...args: string[]) {
+  const result = spawnSync(process.execPath, [join(import.meta.dirname, "cli.js"), ...args], {
+    env: { ...process.env, HOME: home, USERPROFILE: home },
+    encoding: "utf-8",
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 1);
+  return result;
+}
 
 describe("workflow stop CLI", () => {
-  it("help text includes 'workflow stop' command", () => {
-    // Running with no args prints usage to stdout and exits with code 1
-    let output: string;
-    try {
-      output = execFileSync("node", [cliPath], { encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] });
-    } catch (err: any) {
-      // CLI exits with code 1 when no args — capture stdout from the error
-      output = (err.stdout ?? "") + (err.stderr ?? "");
-    }
-    assert.ok(output.includes("workflow stop"), "Help text should include 'workflow stop'");
-    assert.ok(output.includes("Stop/cancel a running workflow"), "Help text should include stop description");
+  it("lists stop after resume and hides the easter egg in help", () => {
+    const { stdout, stderr } = run();
+    const help = stdout + stderr;
+    assert.match(help, /workflow resume[\s\S]*workflow stop/);
+    assert.match(help, /Stop\/cancel a running workflow/);
+    assert.doesNotMatch(help, /antfarm ant/);
   });
 
-  it("'workflow stop' appears after 'workflow resume' in help text", () => {
-    let output: string;
-    try {
-      output = execFileSync("node", [cliPath], { encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] });
-    } catch (err: any) {
-      output = (err.stdout ?? "") + (err.stderr ?? "");
-    }
-    const resumeIndex = output.indexOf("workflow resume");
-    const stopIndex = output.indexOf("workflow stop");
-    assert.ok(resumeIndex !== -1, "Help text should include 'workflow resume'");
-    assert.ok(stopIndex !== -1, "Help text should include 'workflow stop'");
-    assert.ok(stopIndex > resumeIndex, "'workflow stop' should appear after 'workflow resume'");
+  it("reports a missing run ID", () => {
+    assert.match(run("workflow", "stop").stderr, /Missing run-id/);
   });
 
-  it("'workflow stop' with no run-id prints error and exits with code 1", () => {
-    try {
-      execFileSync("node", [cliPath, "workflow", "stop"], {
-        encoding: "utf-8",
-        stdio: ["pipe", "pipe", "pipe"],
-      });
-      assert.fail("Should have exited with code 1");
-    } catch (err: any) {
-      assert.equal(err.status, 1, "Should exit with code 1");
-      assert.ok(
-        (err.stderr ?? "").includes("Missing run-id"),
-        "Should print 'Missing run-id' to stderr",
-      );
-    }
-  });
-
-  it("'workflow stop' with nonexistent run-id prints error and exits with code 1", () => {
-    try {
-      execFileSync("node", [cliPath, "workflow", "stop", "nonexistent-run-id-000"], {
-        encoding: "utf-8",
-        stdio: ["pipe", "pipe", "pipe"],
-      });
-      assert.fail("Should have exited with code 1");
-    } catch (err: any) {
-      assert.equal(err.status, 1, "Should exit with code 1");
-      assert.ok(
-        (err.stderr ?? "").length > 0,
-        "Should print error to stderr",
-      );
-    }
+  it("reports an unknown run in a fresh database", () => {
+    assert.match(run("workflow", "stop", "missing").stderr, /No workflow runs found/);
   });
 });

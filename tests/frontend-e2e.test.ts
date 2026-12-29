@@ -4,17 +4,18 @@ import { execSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { getDb } from "../dist/db.js";
-import { claimStep } from "../dist/installer/step-ops.js";
+import { getDb } from "../dist/test-support/database.js";
 import { randomUUID } from "node:crypto";
 
 /**
  * E2E integration test for frontend change detection in the verify flow.
  *
  * Creates a real git repo with controlled diffs, inserts a run+step into
- * the live DB with a verify-style template referencing {{has_frontend_changes}},
+ * an isolated Antfarm DB with a verify-style template referencing {{has_frontend_changes}},
  * then calls claimStep and checks the resolved input.
  */
+
+const { claimStep } = await import("../dist/installer/step-ops.js");
 
 const VERIFY_TEMPLATE = `Verify the implementation.
 
@@ -28,7 +29,6 @@ If {{has_frontend_changes}} is 'false', skip visual verification entirely.`;
 
 describe("E2E: frontend change detection in verify flow", () => {
   let tmpDir: string;
-  const testRunIds: string[] = [];
   const testAgentId = `test-verifier-${randomUUID().slice(0, 8)}`;
 
   beforeEach(() => {
@@ -42,14 +42,6 @@ describe("E2E: frontend change detection in verify flow", () => {
   afterEach(() => {
     // Clean up git repo
     fs.rmSync(tmpDir, { recursive: true, force: true });
-
-    // Clean up DB entries
-    const db = getDb();
-    for (const runId of testRunIds) {
-      db.prepare("DELETE FROM steps WHERE run_id = ?").run(runId);
-      db.prepare("DELETE FROM runs WHERE id = ?").run(runId);
-    }
-    testRunIds.length = 0;
   });
 
   function insertTestRun(repo: string, branch: string): string {
@@ -69,7 +61,6 @@ describe("E2E: frontend change detection in verify flow", () => {
        VALUES (?, 'verify', ?, ?, 0, ?, 'VERIFIED', 'pending', ?, ?, 'single')`
     ).run(stepId, runId, testAgentId, VERIFY_TEMPLATE, now, now);
 
-    testRunIds.push(runId);
     return runId;
   }
 
@@ -155,7 +146,6 @@ describe("E2E: frontend change detection in verify flow", () => {
        VALUES (?, 'verify', ?, ?, 0, ?, 'VERIFIED', 'pending', ?, ?, 'single')`
     ).run(stepId, runId, testAgentId, VERIFY_TEMPLATE, now, now);
 
-    testRunIds.push(runId);
     const result = claimStep(testAgentId);
 
     assert.ok(result.found);
